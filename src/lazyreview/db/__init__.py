@@ -2380,15 +2380,20 @@ NOTIFICATION_KIND_CONSOLIDATION = "consolidation_finished"
 NOTIFICATION_KIND_PR_NEEDS_REVIEW = "pr_needs_review"
 NOTIFICATION_KIND_PR_NEEDS_REREVIEW = "pr_needs_rereview"
 
-_NOTIFICATION_KINDS = frozenset(
-    {
-        NOTIFICATION_KIND_ANALYSIS,
-        NOTIFICATION_KIND_RUN,
-        NOTIFICATION_KIND_CONSOLIDATION,
-        NOTIFICATION_KIND_PR_NEEDS_REVIEW,
-        NOTIFICATION_KIND_PR_NEEDS_REREVIEW,
-    }
-)
+_NOTIFICATION_CATEGORY_BY_KIND = {
+    NOTIFICATION_KIND_ANALYSIS: "pr_analysis",
+    NOTIFICATION_KIND_RUN: "pr_reviews",
+    NOTIFICATION_KIND_CONSOLIDATION: "consolidations",
+    NOTIFICATION_KIND_PR_NEEDS_REVIEW: "needs_review",
+    NOTIFICATION_KIND_PR_NEEDS_REREVIEW: "needs_review",
+}
+_NOTIFICATION_KINDS = frozenset(_NOTIFICATION_CATEGORY_BY_KIND)
+NOTIFICATION_CATEGORIES = frozenset(_NOTIFICATION_CATEGORY_BY_KIND.values())
+
+
+def notification_setting_key(category: str) -> str:
+    return f"notifications_enabled.{category}"
+
 
 # Kinds the browser should surface as OS desktop notifications when permitted.
 DESKTOP_NOTIFICATION_KINDS = frozenset(
@@ -2515,7 +2520,7 @@ def create_notification(
     created_at: str | None = None,
     commit: bool = True,
 ) -> dict[str, Any] | None:
-    """Insert a notification. Dedupes per job id or PR+head for queue kinds."""
+    """Insert an enabled notification, deduped by job ID or PR head."""
     if kind not in _NOTIFICATION_KINDS:
         return None
     head = (head_sha or "").strip()
@@ -2537,7 +2542,10 @@ def create_notification(
           analysis_id, run_id, consolidation_id, head_sha,
           agent, model, effort, created_at
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+        WHERE NOT EXISTS (
+            SELECT 1 FROM settings WHERE key = ? AND value = 'false'
+        )
         """,
         (
             kind,
@@ -2553,10 +2561,13 @@ def create_notification(
             model,
             effort,
             when,
+            notification_setting_key(_NOTIFICATION_CATEGORY_BY_KIND[kind]),
         ),
     )
     if commit:
         conn.commit()
+    if cur.rowcount == 0:
+        return None
     row = conn.execute(
         "SELECT * FROM notifications WHERE id = ?", (cur.lastrowid,)
     ).fetchone()

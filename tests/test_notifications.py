@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
+from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 
+from lazyreview.api.notifications import get_notifications
+from lazyreview.api.settings import SettingsBody, read_settings, write_settings
 from lazyreview.config import Settings
 from lazyreview.db import (
     NOTIFICATION_KIND_ANALYSIS,
@@ -16,14 +20,15 @@ from lazyreview.db import (
     NOTIFICATION_KIND_RUN,
     count_unread_notifications,
     create_consolidation,
+    create_notification,
     create_notification_for_analysis,
     create_pr_analysis,
     get_notification,
     list_notifications,
     mark_all_notifications_read,
+    mark_consolidation_feedback_provided,
     mark_notification_read,
     mark_notifications_read_for_pr,
-    mark_consolidation_feedback_provided,
     record_analysis_finished_event,
     update_consolidation,
     update_pr_analysis,
@@ -395,3 +400,45 @@ def test_notifications_api(tmp_path: Path):
             page = client.get("/notifications")
             assert page.status_code == 200
             assert b"Notifications" in page.content
+
+
+def test_notification_preferences_control_creation_and_bell(tmp_path: Path):
+    kinds_by_category = {
+        "pr_analysis": (NOTIFICATION_KIND_ANALYSIS,),
+        "pr_reviews": (NOTIFICATION_KIND_RUN,),
+        "consolidations": (NOTIFICATION_KIND_CONSOLIDATION,),
+        "needs_review": (
+            NOTIFICATION_KIND_PR_NEEDS_REVIEW,
+            NOTIFICATION_KIND_PR_NEEDS_REREVIEW,
+        ),
+    }
+
+    with closing(_conn(tmp_path)) as conn:
+        app = FastAPI()
+        app.state.db = conn
+        request = Request({"type": "http", "app": app})
+        enabled = dict.fromkeys(kinds_by_category, True)
+        assert read_settings(request)["notifications_enabled"] == enabled
+
+        preferences = dict.fromkeys(kinds_by_category, False)
+        write_settings(SettingsBody(notifications_enabled=preferences), request)
+        assert read_settings(request)["notifications_enabled"] == preferences
+
+        pr_id = _pr(conn)["id"]
+        for kinds in kinds_by_category.values():
+            for kind in kinds:
+                assert create_notification(conn, kind=kind, pr_id=pr_id) is None
+        assert conn.execute("SELECT COUNT(*) FROM notifications").fetchone()[0] == 0
+
+        expected_count = 0
+        for category, kinds in kinds_by_category.items():
+            result = write_settings(
+                SettingsBody(notifications_enabled={category: True}), request
+            )
+            preferences[category] = True
+            assert result["notifications_enabled"] == preferences
+            for kind in kinds:
+                assert create_notification(conn, kind=kind, pr_id=pr_id) is not None
+            expected_count += len(kinds)
+            bell = get_notifications(request, limit=15, offset=0, unread_only=False)
+            assert bell["total"] == bell["unread_count"] == expected_count

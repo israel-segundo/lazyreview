@@ -34,6 +34,16 @@
 
       <button type="button"
               class="lr-settings-nav-item"
+              :class="section === 'notifications' && 'lr-settings-nav-item--active'"
+              @click="section = 'notifications'">
+        <svg class="h-4 w-4 shrink-0" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" aria-hidden="true">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9m-8 12a2 2 0 0 0 4 0" />
+        </svg>
+        <span>Notifications</span>
+      </button>
+
+      <button type="button"
+              class="lr-settings-nav-item"
               :class="section === 'credentials' && 'lr-settings-nav-item--active'"
               @click="section = 'credentials'">
         <svg class="h-4 w-4 shrink-0" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" aria-hidden="true">
@@ -1193,6 +1203,36 @@
       </div>
     </div>
 
+    <div x-show="section === 'notifications'" x-cloak class="lr-settings-panel">
+      <header class="lr-settings-header">
+        <h1 class="lr-settings-title">Notifications</h1>
+        <p class="lr-settings-sub">Choose which new notifications appear in the header bell.</p>
+      </header>
+
+      <div class="grid gap-3">
+        {% for category, label in [
+          ('pr_analysis', 'PR review analysis'),
+          ('pr_reviews', 'PR reviews'),
+          ('consolidations', 'Consolidations'),
+          ('needs_review', 'Needs review or re-review'),
+        ] %}
+          <div class="flex items-center justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 dark:border-slate-700 dark:bg-slate-900/60">
+            <span id="notification-{{ category }}-label" class="text-sm font-medium text-slate-800 dark:text-slate-200">{{ label }}</span>
+            <button type="button" role="switch"
+                    aria-labelledby="notification-{{ category }}-label"
+                    :aria-checked="notificationsEnabled.{{ category }}.toString()"
+                    :disabled="notificationsBusy"
+                    @click="toggleNotification('{{ category }}')"
+                    class="relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full transition-colors duration-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:cursor-not-allowed disabled:opacity-50"
+                    :class="notificationsEnabled.{{ category }} ? 'bg-blue-600 dark:bg-blue-600' : 'bg-slate-300 dark:bg-slate-600'">
+              <span class="pointer-events-none inline-block h-5 w-5 rounded-full bg-white shadow transition duration-200"
+                    :class="notificationsEnabled.{{ category }} ? 'translate-x-5' : 'translate-x-0.5'"></span>
+            </button>
+          </div>
+        {% endfor %}
+      </div>
+    </div>
+
     {# —— Credentials —— #}
     <div x-show="section === 'credentials'" x-cloak class="lr-settings-panel" x-data="credentialsPanel()">
       <header class="lr-settings-header">
@@ -1623,6 +1663,8 @@ function settingsPage() {
   return {
 
     section: 'general',
+    notificationsEnabled: {{ settings.notifications_enabled|tojson }},
+    notificationsBusy: false,
     agentsTab: 'reviews',
     agentsSectionOpen: false,
     agentsTabOptions: [
@@ -2047,6 +2089,25 @@ function settingsPage() {
       this.cfgRows = this._cfgRowsFromDefaults(JSON.parse(JSON.stringify(this.batchDefaultsSeed)));
       this.cfgMsg = 'Saved.';
       setTimeout(() => { this.cfgMsg = ''; }, 2500);
+    },
+    async toggleNotification(category) {
+      this.notificationsBusy = true;
+      try {
+        const res = await fetch('/api/settings', {
+          method: 'PUT',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({
+            notifications_enabled: { [category]: !this.notificationsEnabled[category] }
+          })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'Could not save notification settings.');
+        this.notificationsEnabled = data.notifications_enabled;
+      } catch (error) {
+        await lrAlert(error.message, { title: 'Save failed' });
+      } finally {
+        this.notificationsBusy = false;
+      }
     },
     async saveRetention() {
       const res = await fetch('/api/settings', {

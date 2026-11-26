@@ -43,6 +43,7 @@ class SettingsBody(BaseModel):
     session_model: str | None = None
     session_effort: str | None = None
     agent_enabled: dict[str, bool] | None = None
+    notifications_enabled: dict[str, bool] | None = None
 
 
 @router.get("/settings")
@@ -85,6 +86,7 @@ def write_settings(body: SettingsBody, request: Request):
             session_model=body.session_model,
             session_effort=body.session_effort,
             agent_enabled=body.agent_enabled,
+            notifications_enabled=body.notifications_enabled,
         )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e

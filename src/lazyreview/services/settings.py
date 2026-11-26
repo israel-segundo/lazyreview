@@ -8,12 +8,18 @@ from typing import Any
 
 from lazyreview.agents.names import (
     ALL_AGENT_NAMES,
+    DEFAULT_CURSOR_MODEL,
     AgentName,
     ClaudeModelAlias,
-    DEFAULT_CURSOR_MODEL,
     EffortLevel,
 )
-from lazyreview.db import get_all_settings, get_setting, set_setting
+from lazyreview.db import (
+    NOTIFICATION_CATEGORIES,
+    get_all_settings,
+    get_setting,
+    notification_setting_key,
+    set_setting,
+)
 from lazyreview.db.schema import (
     DEFAULT_BATCH_REVIEW_DEFAULTS,
     _default_consolidator_prompt,
@@ -223,6 +229,10 @@ def get_settings_view(conn: sqlite3.Connection) -> dict[str, Any]:
     batch_defaults = parse_batch_review_defaults(raw.get("batch_review_defaults"))
     display_timezone = normalize_display_timezone(raw.get("display_timezone"))
     return {
+        "notifications_enabled": {
+            category: raw.get(notification_setting_key(category)) != "false"
+            for category in sorted(NOTIFICATION_CATEGORIES)
+        },
         "run_retention_value": value,
         "run_retention_unit": unit,
         "policy_summary": (
@@ -312,7 +322,12 @@ def update_app_settings(
     session_model: str | None = None,
     session_effort: str | None = None,
     agent_enabled: dict[str, Any] | None = None,
+    notifications_enabled: dict[str, bool] | None = None,
 ) -> dict[str, Any]:
+    if notifications_enabled is not None:
+        unknown = notifications_enabled.keys() - NOTIFICATION_CATEGORIES
+        if unknown:
+            raise ValueError(f"Unknown notification categories: {sorted(unknown)}")
     if run_retention_value is not None:
         if run_retention_value < 1:
             raise ValueError("Keep for must be >= 1")
@@ -432,6 +447,8 @@ def update_app_settings(
         set_setting(conn, "session_model", model)
     if session_effort is not None:
         set_setting(conn, "session_effort", session_effort.strip())
+    for category, enabled in (notifications_enabled or {}).items():
+        set_setting(conn, notification_setting_key(category), "true" if enabled else "false")
     if agent_enabled is not None:
         # Validate shape; set_agent_enabled_map commits.
         normalize_agent_enabled(agent_enabled)
