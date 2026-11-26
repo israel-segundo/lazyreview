@@ -105,19 +105,28 @@ allows (new head, remaining gaps, or re-check) — do not invent history you can
 
 Choose exactly one `recommended_action` for the human submit modal.
 
-**Rule of thumb**
+Use the first matching row. Judge merge impact independently of severity and count
+distinct findings after deduplication.
 
 | Choose | When |
 |--------|------|
-| `request_changes` | Any **High (S1)** kept finding; `pr.json.has_merge_conflicts` / unmergeable branch; security issue; build/CI red; ticket ACs unmet; disposition `_Fix before merge._`; or any other **real blocker** that compromises product functionality or safe merge. |
-| `approve` | No blockers — findings are cosmetic, nits, quick docs tweaks, `_Fast-follow._` / `_Author's call._` Medium/Low only, or the list is empty. Product functionality is not compromised. |
-| `comment` | Rare. Use only when you would still ship (`approve`) but want the draft lead to read **Approved with comments.** Prefer `approve` or `request_changes` when either clearly fits. |
+| `request_changes` | At least one confirmed merge blocker (S0 in the verdict policy), such as an unmergeable branch, an introduced security or data-loss defect, a failing required check caused by this PR, or a material unmet acceptance criterion. An unresolved blocker already raised by a human still counts. |
+| `comment` | No confirmed blockers and two or more distinct High (S1) findings. Surface the concerns without a formal approval or a merge condition. |
+| `approve` | No confirmed blockers and at most one High (S1) finding. Include only observations or optional follow-ups for a later PR. |
 
-Do **not** approve past High severity, conflicts, or security findings by labeling them `_Fast-follow._`.
+S0 describes merge impact for this decision. Use severity `1` for confirmed blockers
+in `findings.json`. High severity alone does not establish a merge blocker.
 
-Always set a clear `disposition` on each kept finding (`_Fix before merge._`,
-`_Fast-follow._`, `_Author's call._`, or `_Out of scope._`). Prefer `path` + `line`
-when the claim anchors to a changed line (inline comments use them at post time).
+Use `_Fix before merge._` only for a confirmed blocker under `request_changes`.
+For an approval, never ask for changes in this PR, even as optional suggestions.
+Apply that rule to the stance, rationale, every finding title and body (including
+the text posted inline), and the Already addressed section. Preserve the evidence
+and present remaining work as an optional follow-up in a separate PR. If earlier
+feedback still requires a fix before merge, choose `request_changes`.
+
+Set a disposition on each kept finding. Use `_Fast-follow._` for a later PR,
+`_Author's call._` for optional follow-up, or `_Out of scope._` as appropriate.
+Prefer `path` + `line` when the claim anchors to a changed line.
 
 Do **not** post. Only recommend. Put the choice in `meta.json` (below).
 
@@ -128,7 +137,7 @@ will be dropped.
 
 | Category | Labels | Typical action |
 | --- | --- | --- |
-| `correctness` | `bug`, `edge-case` | Must fix before merge (blocking) |
+| `correctness` | `bug`, `edge-case` | Blocks when the defect makes merging unsafe |
 | `security` | `security`, `compliance` | High priority; security sign-off |
 | `architecture` | `arch-gap`, `scalability` | Discussion; may need refactor task |
 | `quality` | `test`, `performance`, `maintainability` | Standard feedback; blocks if critical |
@@ -136,7 +145,7 @@ will be dropped.
 
 | Severity | Definition | Action |
 | --- | --- | --- |
-| **1 / High** | Critical defect, security issue, or merge blocker | Fix before merge |
+| **1 / High** | Serious risk or defect | Blocks only if confirmed to make merging unsafe |
 | **2 / Medium** | Real gap; may compromise ACs or quality | Fix soon / fast-follow |
 | **3 / Low** | Nit, docs, cleanup | Author's call / non-blocking |
 
@@ -180,7 +189,7 @@ radius if any. On a 2nd+ pass, say so in plain language.
 **C1 · High · correctness/bug — bold one-line claim.** Evidence and failure mode, grounded
 in a file:line, a test name, or a CI line. _Fix before merge._
 
-**C2 · Low · housekeeping/nit — bold one-line claim.** Evidence, cheapest fix. _Author's call._
+**C2 · Low · housekeeping/nit — bold one-line claim.** Evidence and an optional follow-up for a later PR. _Author's call._
 ```
 
 Lead with `**C<n> · <Severity> · <category>/<label> — <claim>.**` (omit `/<label>` when

@@ -486,22 +486,19 @@ function consolidationDetail() {
       this._poll = setInterval(() => this.refresh(), 2500);
     },
     verdictFromRecommendation(rec) {
-      // Draft lead "Approved with comments." maps from recommended_action=comment;
-      // pre-select Approve in the submit dropdown.
-      if (rec === 'request_changes') return 'request_changes';
-      if (rec === 'approve' || rec === 'comment') return 'approve';
+      if (rec === 'request_changes' || rec === 'comment') return rec;
       return 'approve';
     },
     recommendationLabel() {
       const a = (this.c && this.c.recommended_action) || '';
       if (a === 'approve') return 'Recommendation: Approve';
       if (a === 'request_changes') return 'Recommendation: Request changes';
-      if (a === 'comment') return 'Recommendation: Approve with comments';
+      if (a === 'comment') return 'Recommendation: Comment';
       return 'Recommendation';
     },
     recommendationAlertClass() {
       const a = (this.c && this.c.recommended_action) || '';
-      if (a === 'approve' || a === 'comment') {
+      if (a === 'approve') {
         return 'border-emerald-200 bg-emerald-50 text-emerald-900 dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-100';
       }
       if (a === 'request_changes') {

@@ -109,7 +109,7 @@ def _pr_and_run(conn, tmp_path: Path, *, status="succeeded", head="abc"):
 def test_schema_consolidations_and_settings(tmp_path: Path):
     conn = _conn(tmp_path)
     ver = conn.execute("SELECT version FROM schema_version").fetchone()["version"]
-    assert ver == SCHEMA_VERSION == 33
+    assert ver == SCHEMA_VERSION
     cols = {
         r["name"]
         for r in conn.execute("PRAGMA table_info(consolidations)").fetchall()
@@ -181,9 +181,14 @@ def test_prompt_seed_contains_posted_comment_rules():
     assert "{publish_body_path}" in pub
     assert "Do **not** post" in pub or "do **not** post" in pub.lower()
     assert "body.md" in pub
-    assert "Approved with comments" in pub
+    assert "Leaving review comments." in pub
     assert "Requesting changes" in pub
-    assert "wrap up" in pub
+    assert "keep the approval unconditional" in pub
+    assert "optional follow-up in a separate PR" in pub
+    assert "Never mention the posting reviewer's own handle" in pub
+    assert "I raised this in my earlier review" in pub
+    assert "two or more distinct High (S1) findings" in text
+    assert "never ask for changes in this PR" in text
     assert "inline" in pub.lower()
     assert "pathless" in pub.lower() or "path" in pub.lower()
     assert "Details on the diff" in pub

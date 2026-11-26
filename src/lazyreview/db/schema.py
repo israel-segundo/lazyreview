@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
 import threading
@@ -334,7 +335,7 @@ DEFAULT_SETTINGS = {
     # agent_enabled seeded in init_db (JSON map of agent → bool; default all true)
 }
 
-SCHEMA_VERSION = 35
+SCHEMA_VERSION = 36
 
 
 def connect(db_path: Path) -> sqlite3.Connection:
@@ -1077,6 +1078,27 @@ def init_db(conn: sqlite3.Connection) -> None:
             """,
             ("auto_submit_mode", mode),
         )
+
+    if prev is not None and prev < 36:
+        # Upgrade the previous bundled prompts while preserving user edits.
+        previous_defaults = (
+            (
+                "consolidator_prompt",
+                prompt_seed,
+                "2fb90cbc7e82c5482a6452621974097b44d7327df2f221878beb1f24e30a206a",
+            ),
+            (
+                "publish_prompt",
+                publish_prompt_seed,
+                "b730e0eee4bf413a97863b0cd66c1c615f004e30dde3f00d82de623cea0bf52e",
+            ),
+        )
+        for key, new_default, previous_digest in previous_defaults:
+            row = conn.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
+            if row and new_default:
+                digest = hashlib.sha256(row["value"].encode("utf-8")).hexdigest()
+                if digest == previous_digest:
+                    conn.execute("UPDATE settings SET value = ? WHERE key = ?", (new_default, key))
 
     if prev is not None and prev < 10 and prompt_seed:
         conn.execute(

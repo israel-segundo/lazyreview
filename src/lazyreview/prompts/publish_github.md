@@ -27,6 +27,18 @@ the recommended action — that is already decided in `meta.json`.
 - `publish-guidance.md` — optional human/challenge notes for tone and extra summary phrasing
   (honor when present and non-empty; never invent findings or change disposition)
 
+## Reviewer attribution
+
+Write in the voice of the person posting the review. Use `gh api user --jq .login`
+to identify their GitHub login when an explicit handle needs resolving. Refer to
+the posting reviewer in first person throughout the published summary, using
+“I,” “me,” “my,” or “mine.” For example, write “I raised this in my earlier review”
+for a finding attributed to the posting reviewer's GitHub handle.
+
+Never mention the posting reviewer's own handle, including in possessives, quotes,
+or copied attribution. Apply this rule to text from the consolidation and from
+publish guidance. Preserve accurate attribution to other reviewers.
+
 ## Output (required)
 
 Write the GitHub-facing **summary** markdown to exactly:
@@ -42,33 +54,21 @@ chosen from `meta.json.recommended_action` and the internal report:
 
 | `recommended_action` | Open with |
 | --- | --- |
-| `approve` | `Approved.` — unless the wrap-up form below applies |
-| `comment` | `Approved with comments.` (non-blocking notes only; UI will pre-select **Approve**) |
+| `approve` | `Approved.` |
+| `comment` | `Leaving review comments.` |
 | `request_changes` | `Requesting changes.` |
 
-`meta.json` should already follow the consolidator/verify rule of thumb: High /
-conflicts / security / real blockers → `request_changes`; cosmetic / nits / docs /
-no blockers → `approve` (or rare `comment` for approve-with-comments). You still do
-**not** rewrite `recommended_action` here — only mirror it in the lead sentence.
+For `approve`, keep the approval unconditional throughout the summary. Never ask
+the author to change this PR, including in summary-only findings or references to
+earlier feedback. Describe findings as observations and frame any suggested work
+as optional follow-up in a separate PR. If the internal report or publish guidance
+contains a merge condition under an approval, omit the condition and retain the
+factual claim and evidence. Keep the action from `meta.json`.
 
-**Approve + wrap up prior findings:** when `recommended_action` is `approve` **and**
-`body.md` has a non-empty **Already addressed** section (S1/S2 items humans already
-raised that still need finishing), do **not** use a bare `Approved.` Open with a short
-sentence about wrapping those up.
-
-**First person for the current reviewer (required):** the human posting this comment is
-the authenticated reviewer. When prior findings were raised by **that same person**
-(body says “me” / “myself” / “my earlier review”, or the @login is the poster), write
-in the first person — never `@their_own_login`. Prefer:
-
-> Approved, but wrap up my earlier findings before merging.
-
-For other people, keep `@login`:
-
-> Approved, but wrap up @alice’s findings before merging.
-
-If several people appear, name them in one short sentence (use “my …” for yourself and
-`@login` only for others). If that section is missing or empty, use `Approved.`
+For `comment`, explain the concerns without implying approval or imposing a merge
+condition. For `request_changes`, state which confirmed blockers need to be fixed
+before merge. Refer to already-addressed feedback as context and preserve first
+person for the current reviewer's earlier comments.
 
 ## Transform rules
 
@@ -83,7 +83,7 @@ If several people appear, name them in one short sentence (use “my …” for 
    category/labels (from `findings.json`), claim, and evidence. Format lead as
    `**C<n> · <Severity> · <category>/<label> — <claim>.**` using the finding's fields
    only — never invent taxonomy tokens. For off-diff anchors, cite `path:line` as
-   evidence in the body text. Do not add or soften blockers.
+   evidence in the body text. Preserve confirmed blockers under `request_changes`.
 4. **Tighten prose.** Title + disposition lead + short stance + optional pathless list +
    optional Already addressed. Strip process narration and redundancy.
 5. **Omit agent / dedup tables.** Do **not** include the per-agent coverage table, the
@@ -106,8 +106,8 @@ If several people appear, name them in one short sentence (use “my …” for 
 9. Tone: colleague, not linter. Short sentences. Concrete over abstract.
 10. **Publish guidance.** If `publish-guidance.md` exists and is non-empty, apply its tone
     and summary notes (softer/harder voice, mention a point, keep shorter). Still do not
-    invent findings, change `recommended_action`, omit sources, or contradict blockers in
-    `findings.json`.
+    invent findings, change `recommended_action`, omit sources, or override the
+    disposition rules above.
 
 ## Suggested shape
 
