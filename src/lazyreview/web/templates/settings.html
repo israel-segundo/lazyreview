@@ -1206,7 +1206,7 @@
     <div x-show="section === 'notifications'" x-cloak class="lr-settings-panel">
       <header class="lr-settings-header">
         <h1 class="lr-settings-title">Notifications</h1>
-        <p class="lr-settings-sub">Choose which new notifications appear in the header bell.</p>
+        <p class="lr-settings-sub">Choose which notification categories appear in the header bell.</p>
       </header>
 
       <div class="grid gap-3">
@@ -2103,6 +2103,9 @@ function settingsPage() {
         const data = await res.json();
         if (!res.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'Could not save notification settings.');
         this.notificationsEnabled = data.notifications_enabled;
+        const bell = this.$store.notifications;
+        bell.refreshCount();
+        if (bell.open) bell.loadPanel();
       } catch (error) {
         await lrAlert(error.message, { title: 'Save failed' });
       } finally {

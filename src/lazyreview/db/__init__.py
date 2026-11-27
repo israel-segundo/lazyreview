@@ -2785,6 +2785,20 @@ def notify_consolidation_finished(
     return create_notification_for_consolidation(conn, consolidation)
 
 
+def _visible_notification_kinds(conn: sqlite3.Connection) -> tuple[str, ...]:
+    disabled_keys = {
+        row["key"]
+        for row in conn.execute(
+            "SELECT key FROM settings WHERE value = 'false' AND key GLOB 'notifications_enabled.*'"
+        )
+    }
+    return tuple(
+        kind
+        for kind, category in _NOTIFICATION_CATEGORY_BY_KIND.items()
+        if notification_setting_key(category) not in disabled_keys
+    )
+
+
 def list_notifications(
     conn: sqlite3.Connection,
     *,
@@ -2794,9 +2808,15 @@ def list_notifications(
 ) -> dict[str, Any]:
     limit = max(1, min(int(limit or 15), 200))
     offset = max(0, int(offset or 0))
-    where = "WHERE read_at IS NULL" if unread_only else ""
+    kinds = _visible_notification_kinds(conn)
+    placeholders = ", ".join("?" for _ in kinds)
+    where = f"WHERE kind IN ({placeholders})"
+    if unread_only:
+        where += " AND read_at IS NULL"
     total = int(
-        conn.execute(f"SELECT COUNT(*) AS n FROM notifications {where}").fetchone()["n"]
+        conn.execute(
+            f"SELECT COUNT(*) AS n FROM notifications {where}", kinds
+        ).fetchone()["n"]
     )
     rows = conn.execute(
         f"""
@@ -2805,7 +2825,7 @@ def list_notifications(
         ORDER BY id DESC
         LIMIT ? OFFSET ?
         """,
-        (limit, offset),
+        (*kinds, limit, offset),
     ).fetchall()
     return {
         "items": [_notification_dict(r) for r in rows],
@@ -2816,8 +2836,11 @@ def list_notifications(
 
 
 def count_unread_notifications(conn: sqlite3.Connection) -> int:
+    kinds = _visible_notification_kinds(conn)
+    placeholders = ", ".join("?" for _ in kinds)
     row = conn.execute(
-        "SELECT COUNT(*) AS n FROM notifications WHERE read_at IS NULL"
+        f"SELECT COUNT(*) AS n FROM notifications WHERE read_at IS NULL AND kind IN ({placeholders})",
+        kinds,
     ).fetchone()
     return int(row["n"] if row else 0)
 

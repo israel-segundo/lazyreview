@@ -442,3 +442,13 @@ def test_notification_preferences_control_creation_and_bell(tmp_path: Path):
             expected_count += len(kinds)
             bell = get_notifications(request, limit=15, offset=0, unread_only=False)
             assert bell["total"] == bell["unread_count"] == expected_count
+
+
+        write_settings(SettingsBody(notifications_enabled={"consolidations": False}), request)
+        bell = get_notifications(request, limit=15, offset=0, unread_only=False)
+        assert bell["total"] == bell["unread_count"] == expected_count - 1
+        assert NOTIFICATION_KIND_CONSOLIDATION not in {item["kind"] for item in bell["items"]}
+        assert conn.execute("SELECT COUNT(*) FROM notifications").fetchone()[0] == expected_count
+
+        write_settings(SettingsBody(notifications_enabled={"consolidations": True}), request)
+        assert count_unread_notifications(conn) == expected_count
