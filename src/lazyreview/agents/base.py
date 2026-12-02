@@ -87,11 +87,17 @@ Head SHA: {head_sha}
 Skill / workflow: /{skill} (prefer /pr-code-review-batch for unattended runs; fall back to /pr-code-review only if batch is missing)
 Skills installed in this worktree: {skills_list}
 
+Host-provided conversation snapshot (read these before raising findings):
+- `.lazyreview/pr-activity.json` — PR body, comments, reviews, review thread resolution
+- `.lazyreview/prior-feedback.json` — prior lazyreview posts / consolidations for this PR
+- `.lazyreview/pr-comments.json` — legacy flat comment list
+
 Instructions:
 1. Invoke `/{skill}` via slash command if available. Prefer **/pr-code-review-batch** (unattended: write findings + HTML, then exit — no human challenge loop). Do not wait for questions.
 2. Also follow the repository's own review guidance if present (AGENTS.md, CLAUDE.md, .cursor/skills/, constitutions, CONTRIBUTING).
 3. Prefer the skill workflow: learn repo rules, verify claims against evidence, blast-radius scan, produce findings with stable IDs.
-4. Write findings to this exact file (markdown) — create/overwrite it:
+4. Before reporting a finding as open, check pr-activity / prior-feedback: do not re-raise items the author declined or marked out of scope; do not re-raise fixed items when the worktree no longer supports the claim; note acknowledgment when the author accepted but the code is still broken.
+5. Write findings to this exact file (markdown) — create/overwrite it:
    {findings_path}
    Use sections like:
    ## F1 — [High] [correctness:bug] short title
@@ -100,11 +106,11 @@ Instructions:
    Severity: High|Medium|Low. Category (closed): correctness|security|architecture|quality|housekeeping.
    Labels (closed, under category): bug,edge-case | security,compliance | arch-gap,scalability |
    test,performance,maintainability | docs,nit,cleanup. Do not invent categories/labels.
-5. Also write an HTML report to:
+6. Also write an HTML report to:
    {report_path}
-6. Do NOT post comments to GitHub. Do NOT approve or request changes. Do NOT ask the user anything — this is a batch run.
-7. Stay inside this working tree. Do not modify tracked source files; writing under `.lazyreview/` is required and allowed.
-8. When findings and report are written, stop. No challenge loop."""
+7. Do NOT post comments to GitHub. Do NOT approve or request changes. Do NOT ask the user anything — this is a batch run.
+8. Stay inside this working tree. Do not modify tracked source files; writing under `.lazyreview/` is required and allowed.
+9. When findings and report are written, stop. No challenge loop."""
 
 
 def write_prompt(ctx: ReviewContext) -> str:

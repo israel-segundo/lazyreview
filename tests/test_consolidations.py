@@ -159,6 +159,10 @@ def test_prompt_seed_contains_posted_comment_rules():
     assert "gh api" in text
     assert "lazyreview" not in text.lower()
     assert "Already addressed" in text
+    assert "pr-activity.json" in text
+    assert "prior-feedback.json" in text
+    assert "resolved" in text.lower()
+    assert "out of scope" in text.lower()
     assert "me / myself" in text or "first person" in text.lower()
     assert "How this was produced" in text
     assert "Merged while consolidating" in text
@@ -189,6 +193,7 @@ def test_prompt_seed_contains_posted_comment_rules():
     assert "I raised this in my earlier review" in pub
     assert "two or more distinct High (S1) findings" in text
     assert "never ask for changes in this PR" in text
+    assert "PR body" in text and "never an S0 blocker" in text
     assert "inline" in pub.lower()
     assert "pathless" in pub.lower() or "path" in pub.lower()
     assert "Details on the diff" in pub
@@ -211,11 +216,18 @@ def test_prompt_seed_contains_posted_comment_rules():
     assert "{meta_json_path}" in verify
     assert "{pr_url}" in verify
     assert "false_alarm" in verify
+    assert "author_closed" in verify
+    assert "pr-activity.json" in verify
     assert "worktree" in verify.lower()
     assert "Do not invent findings" in verify or "Do not invent" in verify
     assert "blocker" in verify.lower()
+    assert "PR body is not a blocker" in verify
+    assert "Any kept **High (S1)** finding" not in verify
     assert "category" in verify.lower()
     assert "labels" in verify.lower()
+
+    assert "pr-activity.json" in pub
+    assert "out-of-scope" in pub.lower() or "out of scope" in pub.lower()
 
 
 def test_selectable_unchanged_for_consolidated_obsolete(tmp_path: Path):
@@ -300,8 +312,15 @@ def test_worker_marks_runs_consolidated_only_on_success(tmp_path: Path):
     with (
         patch.object(runner, "_run_process", return_value=1),
         patch(
-            "lazyreview.services.consolidation_jobs.list_pr_comments",
-            return_value=[],
+            "lazyreview.services.consolidation_jobs.write_pr_activity_files",
+            return_value={
+                "title": "",
+                "body": "",
+                "author": "",
+                "comments": [],
+                "reviews": [],
+                "review_threads": [],
+            },
         ),
         patch(
             "lazyreview.services.consolidation_jobs.build_consolidate_command",
@@ -350,8 +369,15 @@ def test_worker_marks_runs_consolidated_only_on_success(tmp_path: Path):
     with (
         patch.object(runner, "_run_process", side_effect=_fake_process),
         patch(
-            "lazyreview.services.consolidation_jobs.list_pr_comments",
-            return_value=[],
+            "lazyreview.services.consolidation_jobs.write_pr_activity_files",
+            return_value={
+                "title": "",
+                "body": "",
+                "author": "",
+                "comments": [],
+                "reviews": [],
+                "review_threads": [],
+            },
         ),
         patch(
             "lazyreview.services.consolidation_jobs.build_consolidate_command",
@@ -882,6 +908,15 @@ def test_build_verify_command_cursor_uses_worktree_workspace(tmp_path: Path):
     assert "verify please" in built.argv
 
 
+def test_verify_allowed_tools_include_npm_install_and_run():
+    from lazyreview.services.consolidation_jobs import VERIFY_ALLOWED_TOOLS
+
+    assert "Bash(npm ci *)" in VERIFY_ALLOWED_TOOLS
+    assert "Bash(npm install *)" in VERIFY_ALLOWED_TOOLS
+    assert "Bash(npm run *)" in VERIFY_ALLOWED_TOOLS
+    assert "Bash(npx *)" in VERIFY_ALLOWED_TOOLS
+
+
 def test_parse_consolidation_meta():
     assert parse_consolidation_meta(None) == ("comment", "")
     assert parse_consolidation_meta("{") == ("comment", "")
@@ -1048,8 +1083,15 @@ def test_verify_success_rewrites_before_publish(tmp_path: Path):
     with (
         patch.object(runner, "_run_process", side_effect=_fake_process),
         patch(
-            "lazyreview.services.consolidation_jobs.list_pr_comments",
-            return_value=[],
+            "lazyreview.services.consolidation_jobs.write_pr_activity_files",
+            return_value={
+                "title": "",
+                "body": "",
+                "author": "",
+                "comments": [],
+                "reviews": [],
+                "review_threads": [],
+            },
         ),
         patch(
             "lazyreview.services.consolidation_jobs.build_consolidate_command",
@@ -1157,8 +1199,15 @@ def test_verify_invalid_findings_json_restores_prior_and_fails(tmp_path: Path):
     with (
         patch.object(runner, "_run_process", side_effect=_fake_process),
         patch(
-            "lazyreview.services.consolidation_jobs.list_pr_comments",
-            return_value=[],
+            "lazyreview.services.consolidation_jobs.write_pr_activity_files",
+            return_value={
+                "title": "",
+                "body": "",
+                "author": "",
+                "comments": [],
+                "reviews": [],
+                "review_threads": [],
+            },
         ),
         patch(
             "lazyreview.services.consolidation_jobs.build_consolidate_command",
@@ -1266,8 +1315,15 @@ def test_verify_failure_blocks_publish(tmp_path: Path):
     with (
         patch.object(runner, "_run_process", side_effect=_fake_process),
         patch(
-            "lazyreview.services.consolidation_jobs.list_pr_comments",
-            return_value=[],
+            "lazyreview.services.consolidation_jobs.write_pr_activity_files",
+            return_value={
+                "title": "",
+                "body": "",
+                "author": "",
+                "comments": [],
+                "reviews": [],
+                "review_threads": [],
+            },
         ),
         patch(
             "lazyreview.services.consolidation_jobs.build_consolidate_command",

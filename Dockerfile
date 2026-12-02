@@ -14,7 +14,9 @@ ARG UID=1000
 ARG GID=1000
 
 RUN apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates curl git jq ripgrep procps \
+ && apt-get install -y --no-install-recommends \
+      ca-certificates curl git jq ripgrep procps \
+      python3 make g++ \
  && install -d -m 0755 /etc/apt/keyrings \
  && curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg \
       -o /etc/apt/keyrings/githubcli-archive-keyring.gpg \
@@ -59,6 +61,14 @@ RUN groupadd -g "${GID}" app \
  && install -d -o app -g app /data \
       /home/app/.claude /home/app/.codex /home/app/.cursor \
       /home/app/.gemini /home/app/.gemini/antigravity-cli
+
+# Node/npm so PR worktrees can auto-install deps and agents can run npm verify.
+COPY --from=css /usr/local/bin/node /usr/local/bin/node
+COPY --from=css /usr/local/lib/node_modules /usr/local/lib/node_modules
+RUN ln -sf ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
+ && ln -sf ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx \
+ && node --version \
+ && npm --version
 
 WORKDIR /app
 COPY pyproject.toml README.md LICENSE ./

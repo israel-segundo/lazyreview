@@ -222,6 +222,8 @@ SESSION_ALLOWED_TOOLS = (
     "Read,Glob,Grep,"
     "Bash(git status *),Bash(git diff *),Bash(git log *),"
     "Bash(git show *),Bash(git blame *),Bash(git rev-parse *),"
-    "Bash(pytest *),Bash(python -m pytest *),Bash(npm test *),"
-    "Bash(npm run test *),Bash(cargo test *),Bash(go test *)"
+    "Bash(pytest *),Bash(python -m pytest *),"
+    "Bash(npm ci *),Bash(npm install *),Bash(npm test *),Bash(npm run *),"
+    "Bash(npx *),Bash(yarn *),Bash(pnpm *),"
+    "Bash(cargo test *),Bash(go test *)"
 )

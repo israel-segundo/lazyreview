@@ -335,7 +335,7 @@ DEFAULT_SETTINGS = {
     # agent_enabled seeded in init_db (JSON map of agent → bool; default all true)
 }
 
-SCHEMA_VERSION = 36
+SCHEMA_VERSION = 38
 
 
 def connect(db_path: Path) -> sqlite3.Connection:
@@ -1099,6 +1099,47 @@ def init_db(conn: sqlite3.Connection) -> None:
                 digest = hashlib.sha256(row["value"].encode("utf-8")).hexdigest()
                 if digest == previous_digest:
                     conn.execute("UPDATE settings SET value = ? WHERE key = ?", (new_default, key))
+
+    if prev is not None and prev < 37:
+        # PR-body / description gaps must not force request_changes (S0).
+        if prompt_seed:
+            conn.execute(
+                "UPDATE settings SET value = ? WHERE key = 'consolidator_prompt'",
+                (prompt_seed,),
+            )
+        verify_prompt_seed = _default_verify_prompt()
+        if verify_prompt_seed:
+            conn.execute(
+                "INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)",
+                ("verify_prompt", verify_prompt_seed),
+            )
+            conn.execute(
+                "UPDATE settings SET value = ? WHERE key = 'verify_prompt'",
+                (verify_prompt_seed,),
+            )
+        publish_prompt_seed = _default_publish_prompt()
+        if publish_prompt_seed:
+            conn.execute(
+                "INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)",
+                ("publish_prompt", publish_prompt_seed),
+            )
+            conn.execute(
+                "UPDATE settings SET value = ? WHERE key = 'publish_prompt'",
+                (publish_prompt_seed,),
+            )
+
+    if prev is not None and prev < 38:
+        # Verify must install/run local checks; no "node_modules missing" excuse.
+        verify_prompt_seed = _default_verify_prompt()
+        if verify_prompt_seed:
+            conn.execute(
+                "INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)",
+                ("verify_prompt", verify_prompt_seed),
+            )
+            conn.execute(
+                "UPDATE settings SET value = ? WHERE key = 'verify_prompt'",
+                (verify_prompt_seed,),
+            )
 
     if prev is not None and prev < 10 and prompt_seed:
         conn.execute(

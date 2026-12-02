@@ -23,7 +23,9 @@ the recommended action — that is already decided in `meta.json`.
   this consolidation (e.g. `claude/opus/high, agy/gemini-3-pro/high`)
 - `post-plan.json` — `{ "inline_ids", "summary_only_ids", "off_diff_ids", "bad_line_ids" }`
   (written by the app from the PR diff; **authoritative** for inline vs summary split)
-- `pr.json` — PR metadata
+- `pr.json` — PR metadata (includes `body` when available)
+- `pr-activity.json` / `prior-feedback.json` — conversation + prior lazyreview posts; use
+  to avoid reviving author-declined, out-of-scope, resolved, or fixed findings as open
 - `publish-guidance.md` — optional human/challenge notes for tone and extra summary phrasing
   (honor when present and non-empty; never invent findings or change disposition)
 
@@ -66,9 +68,10 @@ contains a merge condition under an approval, omit the condition and retain the
 factual claim and evidence. Keep the action from `meta.json`.
 
 For `comment`, explain the concerns without implying approval or imposing a merge
-condition. For `request_changes`, state which confirmed blockers need to be fixed
-before merge. Refer to already-addressed feedback as context and preserve first
-person for the current reviewer's earlier comments.
+condition. For `request_changes`, state which confirmed **code/product/CI** blockers
+need to be fixed before merge — not PR-body / description-only evidence gaps.
+Refer to already-addressed feedback as context and preserve first person for the
+current reviewer's earlier comments.
 
 ## Transform rules
 
@@ -117,6 +120,9 @@ person for the current reviewer's earlier comments.
 4. If `inline_ids` non-empty: one line pointing at the diff (`Details on the diff for …`)
 5. `summary_only_ids` findings (severity-ranked), if any — full text, not just ids
 6. Optional "Already addressed" if present in `body.md` (keep short; preserve first-person
-   attribution for the current reviewer — never rewrite “me/myself” into `@poster`)
+   attribution for the current reviewer — never rewrite “me/myself” into `@poster`).
+   Do **not** promote author-declined / out-of-scope / resolved / fixed-in-tree items back
+   into the open findings list even if `findings.json` still mentions them — prefer the
+   Already addressed treatment from `body.md` + `pr-activity.json`.
 7. Required brief sources disclosure + `<!-- lazyreview-sources: … -->` — **no** coverage /
    dedup tables

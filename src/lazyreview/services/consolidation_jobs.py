@@ -33,7 +33,7 @@ from lazyreview.db import (
 )
 from lazyreview.db.schema import connect
 from lazyreview.services.credentials import subprocess_env
-from lazyreview.services.gh import GhError, list_pr_comments
+from lazyreview.services.pr_activity import write_pr_activity_files
 from lazyreview.services.procutil import close_popen_pipes, pump_stream_to_file
 from lazyreview.findings_taxonomy import (
     coerce_findings_for_persist,
@@ -78,12 +78,16 @@ logger = logging.getLogger(__name__)
 _TERMINAL_RUN_STATUSES = frozenset({"succeeded", "failed", "cancelled"})
 
 # Worktree inspect + rewrite consolidation artifacts; no GitHub mutate.
+# npm ci/install/run are allowed so verify can use worktree deps (also
+# auto-installed by ensure_worktree_dependencies) and repo check scripts.
 VERIFY_ALLOWED_TOOLS = (
     "Read,Glob,Grep,Write,Edit,"
     "Bash(git status *),Bash(git diff *),Bash(git log *),"
     "Bash(git show *),Bash(git blame *),Bash(git rev-parse *),"
-    "Bash(pytest *),Bash(python -m pytest *),Bash(npm test *),"
-    "Bash(npm run test *),Bash(cargo test *),Bash(go test *),"
+    "Bash(pytest *),Bash(python -m pytest *),"
+    "Bash(npm ci *),Bash(npm install *),Bash(npm test *),Bash(npm run *),"
+    "Bash(npx *),Bash(yarn *),Bash(pnpm *),"
+    "Bash(cargo test *),Bash(go test *),"
     "Bash(gh pr view *),Bash(gh pr checks *)"
 )
 
@@ -1002,11 +1006,14 @@ class ConsolidationRunner:
                     }
                 )
 
-            try:
-                comments = list_pr_comments(pr["owner"], pr["repo"], int(pr["number"]))
-            except GhError as e:
-                comments = []
-                logger.warning("list_pr_comments failed for consolidation %s: %s", consolidation_id, e)
+            activity = write_pr_activity_files(
+                work_dir,
+                owner=str(pr["owner"]),
+                repo=str(pr["repo"]),
+                number=int(pr["number"]),
+                conn=conn,
+                pr_id=int(pr["id"]),
+            )
 
             analysis = get_current_pr_analysis(conn, int(pr["id"]))
             brief = ""
@@ -1023,9 +1030,6 @@ class ConsolidationRunner:
             (work_dir / "findings-by-run.json").write_text(
                 json.dumps(findings_by_run, indent=2), encoding="utf-8"
             )
-            (work_dir / "pr-comments.json").write_text(
-                json.dumps(comments, indent=2), encoding="utf-8"
-            )
             from lazyreview.services.pr_labels import labels_from_pr
 
             (work_dir / "pr.json").write_text(
@@ -1036,7 +1040,9 @@ class ConsolidationRunner:
                         "repo": pr["repo"],
                         "number": pr["number"],
                         "url": pr["url"],
-                        "title": pr.get("title"),
+                        "title": pr.get("title") or activity.get("title") or "",
+                        "body": activity.get("body") or "",
+                        "author": pr.get("author") or activity.get("author") or "",
                         "head_sha": pr.get("head_sha"),
                         "state": pr.get("state"),
                         "is_draft": bool(pr.get("is_draft")),
@@ -1284,6 +1290,16 @@ class ConsolidationRunner:
 
             self._write_publish_post_plan(work_dir, pr, findings_json)
 
+            # Re-fetch PR activity so the draft does not revive closed findings.
+            write_pr_activity_files(
+                work_dir,
+                owner=str(pr["owner"]),
+                repo=str(pr["repo"]),
+                number=int(pr["number"]),
+                conn=conn,
+                pr_id=int(pr["id"]),
+            )
+
             publish_cfg = get_publish_config(conn)
             publish_prompt_text = render_publish_prompt(
                 publish_cfg["prompt"],
@@ -1457,6 +1473,16 @@ class ConsolidationRunner:
                 error_message="Cancelled by user",
             )
             return "cancelled"
+
+        # Refresh conversation snapshot so verify does not revive closed items.
+        write_pr_activity_files(
+            work_dir,
+            owner=str(pr["owner"]),
+            repo=str(pr["repo"]),
+            number=int(pr["number"]),
+            conn=conn,
+            pr_id=int(pr["id"]),
+        )
 
         verify_cfg = get_verify_config(conn)
         v_agent = verify_cfg["agent"]
@@ -1738,6 +1764,14 @@ class ConsolidationRunner:
             + "\n",
             encoding="utf-8",
         )
+        activity = write_pr_activity_files(
+            work_dir,
+            owner=str(pr["owner"]),
+            repo=str(pr["repo"]),
+            number=int(pr["number"]),
+            conn=conn,
+            pr_id=int(pr["id"]),
+        )
         pr_json_path.write_text(
             json.dumps(
                 {
@@ -1746,7 +1780,9 @@ class ConsolidationRunner:
                     "repo": pr["repo"],
                     "number": pr["number"],
                     "url": pr.get("url"),
-                    "title": pr.get("title"),
+                    "title": pr.get("title") or activity.get("title") or "",
+                    "body": activity.get("body") or "",
+                    "author": pr.get("author") or activity.get("author") or "",
                     "head_sha": pr.get("head_sha"),
                 },
                 indent=2,

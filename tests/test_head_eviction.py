@@ -152,3 +152,113 @@ def test_on_pr_head_changed_cancels_sessions(tmp_path: Path):
     finally:
         lifecycle.unbind()
         conn.close()
+
+
+def test_on_pr_head_changed_refreshes_worktree(tmp_path: Path, monkeypatch):
+    """Head move moves the shared checkout to the new sha and wipes artifacts."""
+    import subprocess
+
+    from lazyreview.services.pr_workspace import ensure_pr_worktree, worktree_path
+
+    settings = _settings(tmp_path)
+    settings.ensure_dirs()
+    conn = connect(settings.db_path)
+    init_db(conn)
+
+    source = tmp_path / "source"
+    source.mkdir()
+    subprocess.run(["git", "init"], cwd=source, check=True, capture_output=True)
+    subprocess.run(
+        ["git", "config", "user.email", "test@example.com"],
+        cwd=source,
+        check=True,
+        capture_output=True,
+    )
+    subprocess.run(
+        ["git", "config", "user.name", "Test"],
+        cwd=source,
+        check=True,
+        capture_output=True,
+    )
+    (source / "README.md").write_text("a\n", encoding="utf-8")
+    subprocess.run(["git", "add", "README.md"], cwd=source, check=True, capture_output=True)
+    subprocess.run(
+        ["git", "commit", "-m", "a"], cwd=source, check=True, capture_output=True
+    )
+    sha_a = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=source,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    (source / "README.md").write_text("b\n", encoding="utf-8")
+    subprocess.run(["git", "add", "README.md"], cwd=source, check=True, capture_output=True)
+    subprocess.run(
+        ["git", "commit", "-m", "b"], cwd=source, check=True, capture_output=True
+    )
+    sha_b = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=source,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+
+    monkeypatch.setattr(
+        "lazyreview.services.pr_workspace.clone_url",
+        lambda owner, repo: str(source),
+    )
+
+    pr = upsert_pr(
+        conn,
+        owner="acme",
+        repo="demo",
+        number=42,
+        url="https://example.com/acme/demo/pull/42",
+        title="t",
+        base_ref="main",
+        head_ref="feat",
+        head_sha=sha_a,
+    )
+    wt = ensure_pr_worktree(settings, pr, sha_a, conn=conn)
+    lazy = wt / ".lazyreview"
+    lazy.mkdir(parents=True, exist_ok=True)
+    (lazy / "findings.md").write_text("stale\n", encoding="utf-8")
+
+    jobs = MagicMock()
+    consolidations = MagicMock()
+    analyses = MagicMock()
+    sessions = MagicMock()
+    lifecycle.bind(
+        settings=settings,
+        jobs=jobs,
+        consolidations=consolidations,
+        analyses=analyses,
+        sessions=sessions,
+    )
+    try:
+        upsert_pr(
+            conn,
+            owner="acme",
+            repo="demo",
+            number=42,
+            url="https://example.com/acme/demo/pull/42",
+            title="t",
+            base_ref="main",
+            head_ref="feat",
+            head_sha=sha_b,
+        )
+        head = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            cwd=worktree_path(settings, int(pr["id"])),
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+        assert head == sha_b
+        assert not (wt / ".lazyreview" / "findings.md").exists()
+        jobs.cancel_for_pr.assert_called()
+    finally:
+        lifecycle.unbind()
+        conn.close()

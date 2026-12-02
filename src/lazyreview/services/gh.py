@@ -423,44 +423,301 @@ def search_pending_review_prs(*, limit: int = 100) -> list[dict[str, Any]]:
     return results
 
 
+def _login_from_user(user: Any) -> str | None:
+    if isinstance(user, dict):
+        login = user.get("login") or user.get("name")
+        return str(login) if login else None
+    if isinstance(user, str) and user.strip():
+        return user.strip()
+    return None
+
+
+def _normalize_issue_comment(raw: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "kind": "issue",
+        "id": raw.get("id"),
+        "user": _login_from_user(raw.get("user")),
+        "body": raw.get("body") or "",
+        "url": raw.get("html_url"),
+        "created_at": raw.get("created_at"),
+        "updated_at": raw.get("updated_at"),
+        "author_association": raw.get("author_association"),
+    }
+
+
+def _normalize_inline_comment(raw: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "kind": "review_inline",
+        "id": raw.get("id"),
+        "user": _login_from_user(raw.get("user")),
+        "body": raw.get("body") or "",
+        "url": raw.get("html_url"),
+        "created_at": raw.get("created_at"),
+        "updated_at": raw.get("updated_at"),
+        "author_association": raw.get("author_association"),
+        "path": raw.get("path"),
+        "line": raw.get("line"),
+        "original_line": raw.get("original_line"),
+        "side": raw.get("side"),
+        "in_reply_to_id": raw.get("in_reply_to_id"),
+        "pull_request_review_id": raw.get("pull_request_review_id"),
+        "commit_id": raw.get("commit_id"),
+    }
+
+
+def _normalize_top_level_review(raw: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "kind": "review",
+        "id": raw.get("id"),
+        "user": _login_from_user(raw.get("user")),
+        "body": raw.get("body") or "",
+        "state": (raw.get("state") or "").upper() or None,
+        "url": raw.get("html_url"),
+        "submitted_at": raw.get("submitted_at"),
+        "commit_id": raw.get("commit_id"),
+        "author_association": raw.get("author_association"),
+    }
+
+
+def _fetch_review_threads_graphql(owner: str, repo: str, number: int) -> list[dict[str, Any]]:
+    """Resolved/outdated review threads. Empty list when GraphQL is unavailable."""
+    query = """
+    query($owner: String!, $repo: String!, $number: Int!) {
+      repository(owner: $owner, name: $repo) {
+        pullRequest(number: $number) {
+          reviewThreads(first: 100) {
+            nodes {
+              isResolved
+              isOutdated
+              comments(first: 50) {
+                nodes {
+                  author { login }
+                  body
+                  createdAt
+                  path
+                  url
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    """
+    payload = {
+        "query": query,
+        "variables": {"owner": owner, "repo": repo, "number": int(number)},
+    }
+    with tempfile.NamedTemporaryFile(
+        "w", suffix=".json", delete=False, encoding="utf-8"
+    ) as fh:
+        json.dump(payload, fh)
+        tmp_path = fh.name
+    try:
+        raw = run_gh(["api", "graphql", "--input", tmp_path], timeout=120)
+    except GhError as e:
+        logger.warning(
+            "reviewThreads GraphQL failed for %s/%s#%s: %s",
+            owner,
+            repo,
+            number,
+            e,
+        )
+        return []
+    finally:
+        try:
+            Path(tmp_path).unlink(missing_ok=True)
+        except OSError:
+            pass
+
+    try:
+        data = json.loads(raw or "{}")
+    except json.JSONDecodeError:
+        logger.warning(
+            "reviewThreads GraphQL returned non-JSON for %s/%s#%s",
+            owner,
+            repo,
+            number,
+        )
+        return []
+    if data.get("errors"):
+        logger.warning(
+            "reviewThreads GraphQL errors for %s/%s#%s: %s",
+            owner,
+            repo,
+            number,
+            data.get("errors"),
+        )
+        return []
+
+    nodes = (
+        ((data.get("data") or {}).get("repository") or {})
+        .get("pullRequest", {})
+        .get("reviewThreads", {})
+        .get("nodes")
+        or []
+    )
+    threads: list[dict[str, Any]] = []
+    for node in nodes:
+        if not isinstance(node, dict):
+            continue
+        comments_raw = ((node.get("comments") or {}).get("nodes")) or []
+        comments: list[dict[str, Any]] = []
+        for c in comments_raw:
+            if not isinstance(c, dict):
+                continue
+            author = c.get("author")
+            login = None
+            if isinstance(author, dict):
+                login = author.get("login")
+            comments.append(
+                {
+                    "user": login,
+                    "body": c.get("body") or "",
+                    "created_at": c.get("createdAt"),
+                    "path": c.get("path"),
+                    "url": c.get("url"),
+                }
+            )
+        threads.append(
+            {
+                "is_resolved": bool(node.get("isResolved")),
+                "is_outdated": bool(node.get("isOutdated")),
+                "comments": comments,
+            }
+        )
+    return threads
+
+
+def fetch_pr_review_activity(owner: str, repo: str, number: int) -> dict[str, Any]:
+    """
+    Snapshot of PR conversation + body for review lifecycle decisions.
+
+    Includes issue comments, inline review comments (with reply ids), top-level
+    reviews, optional GraphQL review threads (resolved/outdated), and the current
+    PR title/body. GraphQL thread fetch degrades to [] on failure.
+    """
+    body = ""
+    title = ""
+    try:
+        view_raw = run_gh(
+            [
+                "pr",
+                "view",
+                str(number),
+                "--repo",
+                f"{owner}/{repo}",
+                "--json",
+                "title,body,url,author,headRefOid",
+            ]
+        )
+        view = json.loads(view_raw or "{}")
+        body = view.get("body") or ""
+        title = view.get("title") or ""
+        head_sha = view.get("headRefOid") or ""
+        author = _login_from_user(view.get("author")) or ""
+        url = view.get("url") or f"https://github.com/{owner}/{repo}/pull/{number}"
+    except GhError as e:
+        logger.warning(
+            "pr view failed while fetching activity for %s/%s#%s: %s",
+            owner,
+            repo,
+            number,
+            e,
+        )
+        head_sha = ""
+        author = ""
+        url = f"https://github.com/{owner}/{repo}/pull/{number}"
+
+    issue_comments: list[dict[str, Any]] = []
+    try:
+        issue = run_gh(
+            [
+                "api",
+                f"repos/{owner}/{repo}/issues/{number}/comments",
+                "--paginate",
+            ]
+        )
+        for c in json.loads(issue or "[]"):
+            if isinstance(c, dict):
+                issue_comments.append(_normalize_issue_comment(c))
+    except GhError as e:
+        logger.warning(
+            "issue comments failed for %s/%s#%s: %s", owner, repo, number, e
+        )
+
+    inline_comments: list[dict[str, Any]] = []
+    try:
+        inline = run_gh(
+            [
+                "api",
+                f"repos/{owner}/{repo}/pulls/{number}/comments",
+                "--paginate",
+            ]
+        )
+        for c in json.loads(inline or "[]"):
+            if isinstance(c, dict):
+                inline_comments.append(_normalize_inline_comment(c))
+    except GhError as e:
+        logger.warning(
+            "inline comments failed for %s/%s#%s: %s", owner, repo, number, e
+        )
+
+    reviews: list[dict[str, Any]] = []
+    try:
+        review_raw = run_gh(
+            [
+                "api",
+                f"repos/{owner}/{repo}/pulls/{number}/reviews",
+                "--paginate",
+            ]
+        )
+        for c in json.loads(review_raw or "[]"):
+            if isinstance(c, dict):
+                reviews.append(_normalize_top_level_review(c))
+    except GhError as e:
+        logger.warning(
+            "pull reviews failed for %s/%s#%s: %s", owner, repo, number, e
+        )
+
+    threads = _fetch_review_threads_graphql(owner, repo, number)
+
+    comments = [*issue_comments, *inline_comments]
+    return {
+        "owner": owner,
+        "repo": repo,
+        "number": int(number),
+        "url": url,
+        "title": title,
+        "body": body,
+        "author": author,
+        "head_sha": head_sha,
+        "comments": comments,
+        "issue_comments": issue_comments,
+        "inline_comments": inline_comments,
+        "reviews": reviews,
+        "review_threads": threads,
+    }
+
+
 def list_pr_comments(owner: str, repo: str, number: int) -> list[dict[str, Any]]:
-    """Issue comments + review bodies for dedup."""
-    comments: list[dict[str, Any]] = []
-    issue = run_gh(
-        [
-            "api",
-            f"repos/{owner}/{repo}/issues/{number}/comments",
-            "--paginate",
-        ]
-    )
-    for c in json.loads(issue or "[]"):
-        comments.append(
-            {
-                "kind": "issue",
-                "user": (c.get("user") or {}).get("login"),
-                "body": c.get("body") or "",
-                "url": c.get("html_url"),
-            }
-        )
-    reviews = run_gh(
-        [
-            "api",
-            f"repos/{owner}/{repo}/pulls/{number}/comments",
-            "--paginate",
-        ]
-    )
-    for c in json.loads(reviews or "[]"):
-        comments.append(
-            {
-                "kind": "review_inline",
-                "user": (c.get("user") or {}).get("login"),
-                "body": c.get("body") or "",
-                "url": c.get("html_url"),
-                "path": c.get("path"),
-                "line": c.get("line"),
-            }
-        )
-    return comments
+    """Issue comments + inline review comments for dedup (legacy shape)."""
+    activity = fetch_pr_review_activity(owner, repo, number)
+    out: list[dict[str, Any]] = []
+    for c in activity.get("comments") or []:
+        if not isinstance(c, dict):
+            continue
+        item: dict[str, Any] = {
+            "kind": c.get("kind"),
+            "user": c.get("user"),
+            "body": c.get("body") or "",
+            "url": c.get("url"),
+        }
+        if c.get("kind") == "review_inline":
+            item["path"] = c.get("path")
+            item["line"] = c.get("line")
+        out.append(item)
+    return out
 
 
 def list_pr_changed_paths(owner: str, repo: str, number: int) -> frozenset[str]:

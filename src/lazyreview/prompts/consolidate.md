@@ -21,9 +21,14 @@ confirm before posting.
 - `findings-by-run.json` — array of `{ run, findings[] }` from selected review runs
   (`run.agent`, `run.model`, `run.effort`; findings have `severity` 1|2|3 plus optional
   `category` / `labels` from the closed taxonomy below)
-- `pr.json` — PR metadata (`url`, `owner`, `repo`, `number`, `title`, `head_sha`,
-  `has_merge_conflicts`, `in_merge_queue`, `labels`, …)
-- `pr-comments.json` — optional snapshot of comments (may be stale or empty)
+- `pr.json` — PR metadata (`url`, `owner`, `repo`, `number`, `title`, `body`, `author`,
+  `head_sha`, `has_merge_conflicts`, `in_merge_queue`, `labels`, …)
+- `pr-activity.json` — host snapshot of PR body, issue/inline comments (with reply ids),
+  top-level reviews, and review threads (`is_resolved` / `is_outdated` when GraphQL
+  succeeded). Prefer live `gh` when you re-fetch; use this when offline or as a baseline.
+- `prior-feedback.json` — prior posted `feedback_actions` and the latest posted
+  consolidation (`findings`, `publish_body`) for this PR
+- `pr-comments.json` — legacy flat comment list (may be stale or empty)
 
 ### Merge conflicts (required when flagged)
 
@@ -43,10 +48,11 @@ When `pr.json.has_merge_conflicts` is `true`:
 Name these source review agents in the closing disclosure and coverage table. Do **not**
 name or disclose whichever model is running this consolidation job.
 
-## Existing PR feedback (required — use `gh`)
+## Existing PR feedback (required — use `gh` + host snapshots)
 
-You **must** fetch current human feedback with `gh` before deduping. Do not rely only
-on `pr-comments.json`.
+You **must** load `pr-activity.json`, `prior-feedback.json`, and the PR `body` in
+`pr.json`, then re-fetch current human feedback with `gh` before deduping. Do not rely
+only on `pr-comments.json`.
 
 PR: `{pr_url}`
 
@@ -57,11 +63,13 @@ gh api user
 gh api repos/{owner}/{repo}/issues/{number}/comments --paginate
 gh api repos/{owner}/{repo}/pulls/{number}/comments --paginate
 gh api repos/{owner}/{repo}/pulls/{number}/reviews --paginate
+gh pr view {number} --repo {owner}/{repo} --json title,body,author,headRefOid
 ```
 
-Prefer unresolved / still-relevant human review and issue comments. Ignore bots if
-obvious. Use the live `gh` results as the source of truth for cross-run vs existing
-feedback dedup.
+**Unresolved** means: the thread is not resolved, the author has not declined / marked
+it out of scope, and the claim is still true in the current worktree/diff. Ignore bots
+if obvious. Use live `gh` plus `pr-activity.json` / `prior-feedback.json` as the source
+of truth for cross-run vs existing feedback lifecycle.
 
 ## Which review pass is this? (required)
 
@@ -92,14 +100,31 @@ allows (new head, remaining gaps, or re-check) — do not invent history you can
    `C1`, `C2`, … ordered by severity (High → Medium → Low). Severity: 1 = S1/High,
    2 = S2/Medium, 3 = S3/Low. Carry forward / choose the best `category` + `labels`
    from the closed taxonomy (do not invent new ones).
-2. **Against existing PR feedback (from `gh`):** if a finding is already covered by an
-   unresolved human comment/review (title/claim overlap or same path+issue):
+2. **Against existing PR feedback (from `gh` + snapshots):** if a finding is already
+   covered by an **unresolved** human comment/review (title/claim overlap or same
+   path+issue):
    - **S1 / S2 (High / Medium):** do **not** put it in the main findings list. Record it
      for the **Already addressed** section (see below).
    - **S3 (Low):** drop silently — do not list it in that section or the main findings.
-3. **Zero kept findings is valid** — still write the coverage table + totals and a
+3. **Author disposition / resolution lifecycle (required):** for each candidate finding,
+   also apply these signals from `pr-activity.json`, author replies, resolved threads,
+   PR body updates, and `prior-feedback.json`:
+   - **Resolved thread**, or author reply that it is fixed **and** the worktree/diff
+     supports that — drop from the main list; optional short “Addressed since last pass”
+     note under Already addressed (S1/S2 only).
+   - **Author explicitly out of scope / won’t fix** (reply or PR body) — not a merge
+     blocker. Put S1/S2 under Already addressed as author declined / out of scope (or
+     keep only with disposition `_Out of scope._` when still useful as context). Never
+     choose `request_changes` solely for a declined item.
+   - **Author accepted / will fix** but the code is still broken — keep if still true in
+     the worktree; note the acknowledgment in the finding body.
+   - **Prior posted finding** still open in code — re-check; on a 2nd+ pass do not
+     present it as brand-new.
+   - **PR body checklist / “addressed feedback” alone** — treat as a claim only; verify
+     against the worktree/diff before closing.
+4. **Zero kept findings is valid** — still write the coverage table + totals and a
    short comment saying so. Include the "Already addressed" section only when there is
-   at least one S1/S2 duplicate.
+   at least one S1/S2 duplicate or closed-via-author-disposition item.
 
 ## Recommended GitHub action (required)
 
@@ -110,19 +135,29 @@ distinct findings after deduplication.
 
 | Choose | When |
 |--------|------|
-| `request_changes` | At least one confirmed merge blocker (S0 in the verdict policy), such as an unmergeable branch, an introduced security or data-loss defect, a failing required check caused by this PR, or a material unmet acceptance criterion. An unresolved blocker already raised by a human still counts. |
+| `request_changes` | At least one confirmed merge blocker (S0 in the verdict policy), such as an unmergeable branch, an introduced security or data-loss defect, a failing required check caused by this PR, or a material unmet acceptance criterion **in the product/code**. An **unresolved** blocker already raised by a human still counts; author-declined / out-of-scope / fixed-and-verified items do not. |
 | `comment` | No confirmed blockers and two or more distinct High (S1) findings. Surface the concerns without a formal approval or a merge condition. |
 | `approve` | No confirmed blockers and at most one High (S1) finding. Include only observations or optional follow-ups for a later PR. |
 
 S0 describes merge impact for this decision. Use severity `1` for confirmed blockers
 in `findings.json`. High severity alone does not establish a merge blocker.
 
-Use `_Fix before merge._` only for a confirmed blocker under `request_changes`.
+**PR body / description is never an S0 blocker.** Missing pasted dry-run output,
+checklist ticks, constitution “paste evidence in the PR description” rules, runbook
+text in the body, or other description-only gaps must **not** force
+`request_changes` or `_Fix before merge._`. Keep them as observations with
+`_Author's call._` / `_Fast-follow._` (severity Medium or Low; High only if you also
+have a real code/CI defect). Prefer `approve` or `comment` when the only High
+items are description/process evidence.
+
+Use `_Fix before merge._` only for a confirmed **code/product/CI** blocker under
+`request_changes`.
 For an approval, never ask for changes in this PR, even as optional suggestions.
 Apply that rule to the stance, rationale, every finding title and body (including
 the text posted inline), and the Already addressed section. Preserve the evidence
 and present remaining work as an optional follow-up in a separate PR. If earlier
-feedback still requires a fix before merge, choose `request_changes`.
+feedback still requires a fix before merge **of code/product**, choose
+`request_changes`.
 
 Set a disposition on each kept finding. Use `_Fast-follow._` for a later PR,
 `_Author's call._` for optional follow-up, or `_Out of scope._` as appropriate.

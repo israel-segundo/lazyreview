@@ -42,8 +42,7 @@ def unbind() -> None:
 
 
 def on_pr_head_changed(conn: Any, pr_id: int) -> None:
-    """Cancel in-flight work for a new head. Does not auto-start PR analysis."""
-    del conn  # runners use their own connections
+    """Cancel in-flight work for a new head and refresh the shared worktree."""
     reason = HEAD_MOVED_CANCEL_REASON
     if _jobs is not None and hasattr(_jobs, "cancel_for_pr"):
         try:
@@ -65,6 +64,59 @@ def on_pr_head_changed(conn: Any, pr_id: int) -> None:
             _sessions.cancel_for_pr(pr_id, reason=reason)
         except Exception:
             logger.exception("failed cancelling chat rounds for pr_id=%s", pr_id)
+
+    _refresh_worktree_after_head_change(conn, pr_id)
+
+
+def _refresh_worktree_after_head_change(conn: Any, pr_id: int) -> None:
+    """Move the shared PR checkout to the new head when idle."""
+    if _settings is None:
+        return
+    try:
+        from lazyreview.db import get_pr
+        from lazyreview.services.pr_workspace import (
+            refresh_pr_worktree,
+            worktree_in_use,
+            worktree_path,
+        )
+    except Exception:
+        logger.exception("failed importing worktree helpers for pr_id=%s", pr_id)
+        return
+
+    try:
+        pr = get_pr(conn, pr_id)
+    except Exception:
+        logger.exception("failed loading PR %s for worktree refresh", pr_id)
+        return
+    if not pr:
+        return
+
+    head = (pr.get("head_sha") or "").strip()
+    if not head:
+        return
+
+    status = str(pr.get("workspace_status") or "")
+    if status in ("pending_delete", "deleted"):
+        return
+
+    # Only refresh when a checkout already exists (or is marked active). Brand-new
+    # PRs get a worktree on the first analysis/review job.
+    dest = worktree_path(_settings, pr_id)
+    has_path = bool((pr.get("workspace_path") or "").strip())
+    if status not in ("active",) and not has_path and not dest.exists():
+        return
+
+    if worktree_in_use(pr_id):
+        logger.info(
+            "worktree in use for pr_id=%s; deferring refresh to next hold_worktree",
+            pr_id,
+        )
+        return
+
+    try:
+        refresh_pr_worktree(_settings, pr, head, conn=conn)
+    except Exception:
+        logger.exception("failed refreshing worktree for pr_id=%s", pr_id)
 
 
 def _cancel_analyses(pr_id: int, reason: str) -> None:

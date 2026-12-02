@@ -29,6 +29,7 @@ from lazyreview.services.credentials import subprocess_env
 from lazyreview.services.findings_parse import load_findings_from_workdir, severity_counts
 from lazyreview.services.procutil import close_popen_pipes, pump_stream_to_file
 from lazyreview.services.pr_workspace import hold_worktree
+from lazyreview.services.pr_activity import write_pr_activity_files
 from lazyreview.services.prepare import collect_review_artifacts, prepare_review_workspace
 
 logger = logging.getLogger(__name__)
@@ -323,6 +324,14 @@ class JobRunner:
                 repo_dir=repo_dir,
                 run_dir=run_dir,
                 skill=skill,
+            )
+            write_pr_activity_files(
+                prepared.work_dir,
+                owner=str(pr["owner"]),
+                repo=str(pr["repo"]),
+                number=int(pr["number"]),
+                conn=conn,
+                pr_id=int(pr["id"]),
             )
             adapter = get_adapter(run["agent"])
             from lazyreview.agents.base import ReviewContext

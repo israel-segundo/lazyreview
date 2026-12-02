@@ -113,16 +113,33 @@ git fetch origin "$HEAD" "$BASE" 2>/dev/null || true
 git log --oneline "origin/$BASE..origin/$HEAD"
 git diff "origin/$BASE...origin/$HEAD" --stat
 
-gh pr view "$PR" --json reviews,comments > "$WORK/existing-reviews.json" 2>/dev/null || true
+gh pr view "$PR" --json reviews,comments,body,title,author,headRefOid > "$WORK/existing-reviews.json" 2>/dev/null || true
 gh api --paginate "repos/{owner}/{repo}/pulls/$PR/comments" > "$WORK/inline-comments.json" 2>/dev/null || true
+gh api --paginate "repos/{owner}/{repo}/pulls/$PR/reviews" > "$WORK/top-level-reviews.json" 2>/dev/null || true
 gh pr checks "$PR" > "$WORK/checks.txt" 2>/dev/null || true
 ```
+
+Also read host snapshots when present (preferred baseline; refresh with `gh` above):
+
+- `$WORK/pr-activity.json` — PR body, comments, reviews, resolved/outdated threads
+- `$WORK/prior-feedback.json` — prior lazyreview posts / consolidations for this PR
+- `$WORK/pr-comments.json` — legacy flat comment list
 
 Read the **full** diff (`git diff "origin/$BASE...origin/$HEAD"`). If no PR exists, write
 a single High finding explaining that and still emit the report, then exit.
 
 Keep a short list of points already raised by other reviewers (bots count) for dedup
 notes inside findings (`already raised by …`).
+
+**Finding lifecycle (required before reporting a claim as open):**
+
+| Signal | Treatment |
+| --- | --- |
+| Resolved review thread, or author says fixed **and** worktree/diff supports it | Do not report as open; optional “addressed since last pass” note |
+| Author explicitly out of scope / won’t fix (reply or PR body) | Do not request changes for it; note declined / out of scope if useful |
+| Author accepted / will fix but code still broken | Keep; note acknowledgment |
+| Prior lazyreview finding still open in code | Re-check; do not present as brand-new |
+| PR body checklist / “addressed feedback” alone | Claim only — verify against worktree/diff |
 
 ## Step 2 — Repo profile
 
@@ -173,9 +190,16 @@ Walk `references/safety-scan.md` dimensions that the diff can reach. Append to
 
 | Severity | Meaning |
 | --- | --- |
-| **High** | Critical defect / security / merge blocker — must fix before merge |
-| **Medium** | Real gap; fix soon or fast-follow; may block if it compromises ACs |
-| **Low** | Nit / docs / cleanup — non-blocking or quick win |
+| **High** | Critical **code/product/CI** defect or security issue — may block merge |
+| **Medium** | Real gap; fix soon or fast-follow; may block if it compromises product ACs |
+| **Low** | Nit / docs / cleanup / PR-body process evidence — non-blocking |
+
+**PR body / description gaps are not merge blockers.** Missing pasted dry-run
+output, checklist ticks, or constitution “paste evidence in the PR description”
+rules belong as Medium/Low observations (`already raised` / author's call), not
+High “must fix before merge” claims. Only raise High + merge-blocking language for
+defects in code, tests, or CI — not for what the author wrote (or omitted) in the
+PR body.
 
 Zero findings is valid — leave a short note at the top of `$FINDINGS_PATH` that the
 scan completed with nothing to raise.
